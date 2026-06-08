@@ -1,0 +1,919 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Block Blast</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Exo+2:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#080c14;touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+canvas{display:block;width:100%;height:100%}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+/* ===== Звуковая система ===== */
+let audioCtx = null;
+let soundEnabled = true;
+
+function ensureAudio() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+// Размещение блока — короткий плотный "тук"
+function sfxPlace() {
+  if (!soundEnabled) return;
+  ensureAudio();
+  const t = audioCtx.currentTime;
+  // Основной тон
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(280, t);
+  osc.frequency.exponentialRampToValueAtTime(120, t + 0.08);
+  gain.gain.setValueAtTime(0.25, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+  osc.connect(gain).connect(audioCtx.destination);
+  osc.start(t); osc.stop(t + 0.1);
+  // Клик (атака)
+  const osc2 = audioCtx.createOscillator();
+  const gain2 = audioCtx.createGain();
+  osc2.type = 'square';
+  osc2.frequency.setValueAtTime(800, t);
+  osc2.frequency.exponentialRampToValueAtTime(200, t + 0.03);
+  gain2.gain.setValueAtTime(0.12, t);
+  gain2.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+  osc2.connect(gain2).connect(audioCtx.destination);
+  osc2.start(t); osc2.stop(t + 0.05);
+}
+
+// Очистка строки — восходящий "вжиих" слева направо
+function sfxClearRow() {
+  if (!soundEnabled) return;
+  ensureAudio();
+  const t = audioCtx.currentTime;
+  // Свип-осциллятор
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(200, t);
+  osc.frequency.exponentialRampToValueAtTime(1200, t + 0.25);
+  gain.gain.setValueAtTime(0.1, t);
+  gain.gain.linearRampToValueAtTime(0.15, t + 0.1);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+  // Фильтр для мягкости
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(800, t);
+  filter.frequency.exponentialRampToValueAtTime(3000, t + 0.2);
+  osc.connect(filter).connect(gain).connect(audioCtx.destination);
+  osc.start(t); osc.stop(t + 0.32);
+  // Шумовая компонента (импульс)
+  const buf = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.2, audioCtx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * 0.15;
+  const noise = audioCtx.createBufferSource();
+  noise.buffer = buf;
+  const ng = audioCtx.createGain();
+  ng.gain.setValueAtTime(0.08, t);
+  ng.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+  const nf = audioCtx.createBiquadFilter();
+  nf.type = 'bandpass'; nf.frequency.value = 2000; nf.Q.value = 1.5;
+  noise.connect(nf).connect(ng).connect(audioCtx.destination);
+  noise.start(t); noise.stop(t + 0.22);
+}
+
+// Очистка столбца — нисходящий "вжиих" сверху вниз
+function sfxClearCol() {
+  if (!soundEnabled) return;
+  ensureAudio();
+  const t = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(1100, t);
+  osc.frequency.exponentialRampToValueAtTime(220, t + 0.25);
+  gain.gain.setValueAtTime(0.1, t);
+  gain.gain.linearRampToValueAtTime(0.15, t + 0.1);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(3000, t);
+  filter.frequency.exponentialRampToValueAtTime(800, t + 0.2);
+  osc.connect(filter).connect(gain).connect(audioCtx.destination);
+  osc.start(t); osc.stop(t + 0.32);
+  // Шум
+  const buf = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.2, audioCtx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * 0.12;
+  const noise = audioCtx.createBufferSource();
+  noise.buffer = buf;
+  const ng = audioCtx.createGain();
+  ng.gain.setValueAtTime(0.07, t);
+  ng.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+  const nf = audioCtx.createBiquadFilter();
+  nf.type = 'bandpass'; nf.frequency.value = 1500; nf.Q.value = 1.2;
+  noise.connect(nf).connect(ng).connect(audioCtx.destination);
+  noise.start(t); noise.stop(t + 0.22);
+}
+
+// Бонус за множественные линии — аккорд
+function sfxCombo() {
+  if (!soundEnabled) return;
+  ensureAudio();
+  const t = audioCtx.currentTime;
+  const freqs = [523, 659, 784]; // До-ми-соль
+  freqs.forEach((f, i) => {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(f, t + i * 0.05);
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(0.1, t + i * 0.05 + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(t + i * 0.05); osc.stop(t + 0.52);
+  });
+}
+
+// Perfect clear — фанфара
+function sfxPerfect() {
+  if (!soundEnabled) return;
+  ensureAudio();
+  const t = audioCtx.currentTime;
+  const notes = [523, 659, 784, 1047]; // До-ми-соль-до
+  notes.forEach((f, i) => {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(f, t + i * 0.08);
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(0.15, t + i * 0.08 + 0.02);
+    gain.gain.setValueAtTime(0.15, t + i * 0.08 + 0.15);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(t + i * 0.08); osc.stop(t + 0.82);
+  });
+}
+
+// Game over — низкий тон
+function sfxGameOver() {
+  if (!soundEnabled) return;
+  ensureAudio();
+  const t = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(300, t);
+  osc.frequency.exponentialRampToValueAtTime(80, t + 0.6);
+  gain.gain.setValueAtTime(0.2, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+  osc.connect(gain).connect(audioCtx.destination);
+  osc.start(t); osc.stop(t + 0.72);
+  // Второй тон (диссонанс)
+  const osc2 = audioCtx.createOscillator();
+  const gain2 = audioCtx.createGain();
+  osc2.type = 'sine';
+  osc2.frequency.setValueAtTime(280, t + 0.1);
+  osc2.frequency.exponentialRampToValueAtTime(60, t + 0.7);
+  gain2.gain.setValueAtTime(0.12, t + 0.1);
+  gain2.gain.exponentialRampToValueAtTime(0.001, t + 0.75);
+  osc2.connect(gain2).connect(audioCtx.destination);
+  osc2.start(t + 0.1); osc2.stop(t + 0.77);
+}
+
+// Ошибка (попытка поставить в неверное место) — тихий "бульк"
+function sfxError() {
+  if (!soundEnabled) return;
+  ensureAudio();
+  const t = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(150, t);
+  osc.frequency.exponentialRampToValueAtTime(80, t + 0.12);
+  gain.gain.setValueAtTime(0.1, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+  osc.connect(gain).connect(audioCtx.destination);
+  osc.start(t); osc.stop(t + 0.16);
+}
+
+/* ===== Константы фигур ===== */
+const GRID = 8;
+const SHAPES = [
+  {c:[[0,0]]},
+  {c:[[0,0],[0,1]]},{c:[[0,0],[1,0]]},
+  {c:[[0,0],[0,1],[0,2]]},{c:[[0,0],[1,0],[2,0]]},
+  {c:[[0,0],[0,1],[0,2],[0,3]]},{c:[[0,0],[1,0],[2,0],[3,0]]},
+  {c:[[0,0],[0,1],[0,2],[0,3],[0,4]]},{c:[[0,0],[1,0],[2,0],[3,0],[4,0]]},
+  {c:[[0,0],[0,1],[1,0],[1,1]]},
+  {c:[[0,0],[0,1],[0,2],[1,0],[1,1],[1,2],[2,0],[2,1],[2,2]]},
+  {c:[[0,0],[1,0],[1,1]]},{c:[[0,0],[0,1],[1,0]]},{c:[[0,0],[0,1],[1,1]]},{c:[[0,1],[1,0],[1,1]]},
+  {c:[[0,0],[1,0],[2,0],[2,1]]},{c:[[0,0],[0,1],[0,2],[1,0]]},{c:[[0,0],[0,1],[1,1],[2,1]]},{c:[[0,2],[1,0],[1,1],[1,2]]},
+  {c:[[0,0],[0,1],[0,2],[1,1]]},{c:[[0,0],[1,0],[2,0],[1,1]]},{c:[[0,1],[1,0],[1,1],[1,2]]},{c:[[1,0],[1,1],[1,2],[0,1]]},
+  {c:[[0,0],[0,1],[1,1],[1,2]]},{c:[[0,1],[0,2],[1,0],[1,1]]},
+  {c:[[0,0],[1,0],[2,0],[2,1],[2,2]]},{c:[[0,0],[0,1],[0,2],[1,0],[2,0]]},{c:[[0,0],[0,1],[0,2],[1,2],[2,2]]},{c:[[0,0],[1,0],[2,0],[0,1],[0,2]]},
+];
+const COLORS = ['#00e5ff','#ff6d00','#ffea00','#76ff03','#e040fb','#ff1744','#00e676','#2979ff','#ff9100','#d500f9','#00bfa5','#f50057','#64ffda','#ffab00'];
+
+/* ===== Состояние ===== */
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let dpr, W, H;
+let cellSize, fieldX, fieldY, queueSlots = [];
+let grid, queue, score, bestScore = 0, combo;
+let gameOver, dragging, previewPos;
+let particles = [], popups = [], placeAnims = new Map();
+let time = 0;
+let bgStars = [];
+let soundBtnRect = null; // область кнопки звука
+
+/* ===== Инициализация ===== */
+function init() {
+  resize();
+  bgStars = [];
+  for (let i = 0; i < 80; i++) {
+    bgStars.push({
+      x: Math.random() * 2000, y: Math.random() * 2000,
+      r: 0.5 + Math.random() * 1.5,
+      speed: 0.1 + Math.random() * 0.3,
+      alpha: 0.1 + Math.random() * 0.3
+    });
+  }
+  loadBest();
+  resetGame();
+  requestAnimationFrame(loop);
+}
+
+function resize() {
+  dpr = window.devicePixelRatio || 1;
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  calcLayout();
+}
+
+function calcLayout() {
+  const topH = 60, botH = Math.min(160, H * 0.22), side = 12;
+  const availH = H - topH - botH;
+  const availW = W - side * 2;
+  cellSize = Math.floor(Math.min(availW / GRID, availH / GRID));
+  cellSize = Math.max(cellSize, 24);
+  const gw = cellSize * GRID, gh = cellSize * GRID;
+  fieldX = Math.floor((W - gw) / 2);
+  fieldY = Math.floor(topH + (availH - gh) / 2);
+
+  const scs = Math.max(Math.floor(cellSize * 0.55), 14);
+  const maxSW = scs * 5;
+  const gap = Math.max(12, W * 0.03);
+  const totalW = maxSW * 3 + gap * 2;
+  const sx = (W - totalW) / 2;
+  const sy = fieldY + gh + Math.floor((botH - maxSW) / 2);
+  queueSlots = [];
+  for (let i = 0; i < 3; i++) {
+    queueSlots.push({ x: sx + i * (maxSW + gap), y: sy, cellSize: scs, w: maxSW, h: maxSW });
+  }
+  // Кнопка звука — левый верхний угол
+  soundBtnRect = { x: 10, y: 10, w: 36, h: 36 };
+}
+
+function resetGame() {
+  grid = Array.from({length: GRID}, () => Array(GRID).fill(null));
+  queue = [null, null, null];
+  score = 0; combo = 0;
+  gameOver = false;
+  dragging = null; previewPos = null;
+  particles = []; popups = []; placeAnims.clear();
+  fillQueue();
+}
+
+function fillQueue() {
+  for (let i = 0; i < 3; i++) {
+    if (!queue[i]) queue[i] = randShape();
+  }
+}
+
+function randShape() {
+  const t = SHAPES[Math.floor(Math.random() * SHAPES.length)];
+  return { cells: t.c.map(c => [...c]), color: COLORS[Math.floor(Math.random() * COLORS.length)] };
+}
+
+/* ===== Логика ===== */
+function canPlace(shape, row, col) {
+  for (const [dr, dc] of shape.cells) {
+    const r = row + dr, c = col + dc;
+    if (r < 0 || r >= GRID || c < 0 || c >= GRID) return false;
+    if (grid[r][c]) return false;
+  }
+  return true;
+}
+
+function place(shape, row, col) {
+  for (const [dr, dc] of shape.cells) {
+    const r = row + dr, c = col + dc;
+    grid[r][c] = shape.color;
+    placeAnims.set(r * GRID + c, time);
+  }
+  score += shape.cells.length;
+}
+
+function clearLines() {
+  const rows = [], cols = [];
+  for (let r = 0; r < GRID; r++) if (grid[r].every(v => v)) rows.push(r);
+  for (let c = 0; c < GRID; c++) {
+    let ok = true;
+    for (let r = 0; r < GRID; r++) if (!grid[r][c]) { ok = false; break; }
+    if (ok) cols.push(c);
+  }
+  if (!rows.length && !cols.length) { combo = 0; return false; }
+
+  const set = new Set();
+  for (const r of rows) for (let c = 0; c < GRID; c++) set.add(r * GRID + c);
+  for (const c of cols) for (let r = 0; r < GRID; r++) set.add(r * GRID + c);
+
+  const n = set.size;
+  const lines = rows.length + cols.length;
+  const maxP = 60;
+  const pp = Math.max(1, Math.floor(maxP / n));
+
+  let ax = 0, ay = 0;
+  for (const id of set) {
+    const r = Math.floor(id / GRID), c = id % GRID;
+    const px = fieldX + c * cellSize + cellSize / 2;
+    const py = fieldY + r * cellSize + cellSize / 2;
+    ax += px; ay += py;
+    for (let i = 0; i < pp; i++) particles.push(mkParticle(px, py, grid[r][c]));
+    grid[r][c] = null;
+    placeAnims.delete(id);
+  }
+  ax /= n; ay /= n;
+
+  // === Звуки очистки ===
+  // Строки — восходящий свип, столбцы — нисходящий
+  if (rows.length > 0) sfxClearRow();
+  if (cols.length > 0) {
+    // Небольшая задержка чтобы звуки не сливались
+    setTimeout(() => sfxClearCol(), rows.length > 0 ? 80 : 0);
+  }
+  // Множественные линии — комбо-аккорд
+  if (lines >= 2) setTimeout(() => sfxCombo(), 150);
+
+  combo++;
+  let pts = n * 10 * lines + (combo > 1 ? combo * 25 : 0);
+
+  // Perfect clear
+  const isPerfect = grid.every(row => row.every(v => !v));
+  if (isPerfect) {
+    pts += 200;
+    setTimeout(() => sfxPerfect(), 250);
+    popups.push({ x: W / 2, y: fieldY - 10, text: 'PERFECT!', alpha: 1.5, vy: -0.8, color: '#ffea00', size: 28 });
+  }
+
+  score += pts;
+  popups.push({
+    x: ax, y: ay,
+    text: '+' + pts + (combo > 1 ? ' x' + combo : ''),
+    alpha: 1.2, vy: -1.2,
+    color: combo > 1 ? '#ffea00' : '#ffffff',
+    size: combo > 2 ? 22 : 18
+  });
+
+  // Вспышка
+  for (const r of rows) {
+    for (let c = 0; c < GRID; c++) {
+      particles.push({ x: fieldX + c * cellSize + cellSize / 2, y: fieldY + r * cellSize + cellSize / 2,
+        vx: 0, vy: 0, life: 1, decay: 0.04, size: cellSize * 0.4, color: '#ffffff', isFlash: true });
+    }
+  }
+  for (const c of cols) {
+    for (let r = 0; r < GRID; r++) {
+      particles.push({ x: fieldX + c * cellSize + cellSize / 2, y: fieldY + r * cellSize + cellSize / 2,
+        vx: 0, vy: 0, life: 1, decay: 0.04, size: cellSize * 0.4, color: '#ffffff', isFlash: true });
+    }
+  }
+  return true;
+}
+
+function anyPlaceable() {
+  for (let i = 0; i < 3; i++) {
+    if (!queue[i]) continue;
+    for (let r = 0; r < GRID; r++) for (let c = 0; c < GRID; c++) if (canPlace(queue[i], r, c)) return true;
+  }
+  return false;
+}
+
+function shapePlaceable(shape) {
+  for (let r = 0; r < GRID; r++) for (let c = 0; c < GRID; c++) if (canPlace(shape, r, c)) return true;
+  return false;
+}
+
+/* ===== Частицы ===== */
+function mkParticle(x, y, color) {
+  const a = Math.random() * Math.PI * 2;
+  const sp = 1.5 + Math.random() * 3.5;
+  return { x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1.5, life: 1, decay: 0.018 + Math.random() * 0.018, size: 2 + Math.random() * 3, color };
+}
+
+/* ===== Ввод ===== */
+function getPos(e) {
+  if (e.touches && e.touches.length) return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  if (e.changedTouches && e.changedTouches.length) return { x: e.changedTouches[0].clientX, y: e.changedTouches[0].clientY };
+  return { x: e.clientX, y: e.clientY };
+}
+
+function shapeBounds(idx) {
+  const s = queue[idx], sl = queueSlots[idx];
+  let r0 = 99, r1 = -1, c0 = 99, c1 = -1;
+  for (const [r, c] of s.cells) { r0 = Math.min(r0, r); r1 = Math.max(r1, r); c0 = Math.min(c0, c); c1 = Math.max(c1, c); }
+  const sw = (c1 - c0 + 1) * sl.cellSize, sh = (r1 - r0 + 1) * sl.cellSize;
+  return { sx: sl.x + (sl.w - sw) / 2, sy: sl.y + (sl.h - sh) / 2, sw, sh, r0, c0 };
+}
+
+function onDown(e) {
+  e.preventDefault();
+  const pos = getPos(e);
+
+  // Кнопка звука
+  if (soundBtnRect) {
+    const b = soundBtnRect;
+    if (pos.x >= b.x && pos.x <= b.x + b.w && pos.y >= b.y && pos.y <= b.y + b.h) {
+      soundEnabled = !soundEnabled;
+      ensureAudio();
+      return;
+    }
+  }
+
+  if (gameOver) {
+    const bw = 210, bh = 52, bx = W / 2 - bw / 2, by = H / 2 + 55;
+    if (pos.x >= bx && pos.x <= bx + bw && pos.y >= by && pos.y <= by + bh) {
+      resetGame();
+      ensureAudio();
+    }
+    return;
+  }
+
+  ensureAudio();
+
+  for (let i = 0; i < 3; i++) {
+    if (!queue[i]) continue;
+    const b = shapeBounds(i);
+    const pad = 14;
+    if (pos.x >= b.sx - pad && pos.x <= b.sx + b.sw + pad && pos.y >= b.sy - pad && pos.y <= b.sy + b.sh + pad) {
+      let cr = 0, cc = 0;
+      for (const [r, c] of queue[i].cells) { cr += r; cc += c; }
+      cr /= queue[i].cells.length; cc /= queue[i].cells.length;
+      dragging = {
+        idx: i, shape: queue[i],
+        offX: cc * cellSize + cellSize / 2,
+        offY: cr * cellSize + cellSize / 2,
+        mx: pos.x, my: pos.y
+      };
+      previewPos = null;
+      return;
+    }
+  }
+}
+
+function onMove(e) {
+  e.preventDefault();
+  if (!dragging) return;
+  const pos = getPos(e);
+  dragging.mx = pos.x;
+  dragging.my = pos.y;
+  const ax = pos.x - dragging.offX, ay = pos.y - dragging.offY;
+  const col = Math.round((ax - fieldX) / cellSize);
+  const row = Math.round((ay - fieldY) / cellSize);
+  const snapX = fieldX + col * cellSize + cellSize / 2;
+  const snapY = fieldY + row * cellSize + cellSize / 2;
+  const dist = Math.hypot(ax + cellSize / 2 - snapX, ay + cellSize / 2 - snapY);
+  if (dist < cellSize * 2 && row >= -3 && row <= GRID + 2 && col >= -3 && col <= GRID + 2) {
+    previewPos = { row, col, valid: canPlace(dragging.shape, row, col) };
+  } else {
+    previewPos = null;
+  }
+}
+
+function onUp(e) {
+  e.preventDefault();
+  if (!dragging) return;
+  if (previewPos && previewPos.valid) {
+    place(dragging.shape, previewPos.row, previewPos.col);
+    sfxPlace(); // Звук размещения
+    queue[dragging.idx] = null;
+    const cleared = clearLines();
+    if (queue.every(q => !q)) fillQueue();
+    if (!anyPlaceable()) {
+      gameOver = true;
+      sfxGameOver(); // Звук конца игры
+      if (score > bestScore) { bestScore = score; saveBest(); }
+    }
+  } else if (previewPos && !previewPos.valid) {
+    sfxError(); // Звук ошибки
+  }
+  dragging = null; previewPos = null;
+}
+
+canvas.addEventListener('mousedown', onDown);
+canvas.addEventListener('mousemove', onMove);
+canvas.addEventListener('mouseup', onUp);
+canvas.addEventListener('mouseleave', onUp);
+canvas.addEventListener('touchstart', onDown, { passive: false });
+canvas.addEventListener('touchmove', onMove, { passive: false });
+canvas.addEventListener('touchend', onUp, { passive: false });
+canvas.addEventListener('touchcancel', onUp, { passive: false });
+window.addEventListener('resize', resize);
+
+/* ===== Хранение ===== */
+function saveBest() { try { localStorage.setItem('bb_best', bestScore); } catch(e) {} }
+function loadBest() { try { bestScore = parseInt(localStorage.getItem('bb_best')) || 0; } catch(e) {} }
+
+/* ===== Игровой цикл ===== */
+function loop(ts) {
+  time = ts * 0.001;
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function update() {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    if (!p.isFlash) { p.x += p.vx; p.y += p.vy; p.vy += 0.06; }
+    p.life -= p.decay;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+  for (let i = popups.length - 1; i >= 0; i--) {
+    const p = popups[i];
+    p.y += p.vy;
+    p.alpha -= 0.015;
+    if (p.alpha <= 0) popups.splice(i, 1);
+  }
+  for (const [k, t] of placeAnims) { if (time - t > 0.3) placeAnims.delete(k); }
+  for (const s of bgStars) { s.y += s.speed; if (s.y > H + 10) { s.y = -10; s.x = Math.random() * W; } }
+}
+
+/* ===== Отрисовка ===== */
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  drawBg();
+  drawField();
+  drawBlocks();
+  drawPreview();
+  drawDragging();
+  drawQueue();
+  drawParticles();
+  drawPopups();
+  drawHUD();
+  drawSoundBtn();
+  if (gameOver) drawGameOver();
+}
+
+function drawBg() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#080c14');
+  g.addColorStop(0.5, '#0b1020');
+  g.addColorStop(1, '#080c14');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  const blobs = [
+    { x: W * 0.15, y: H * 0.25, r: Math.min(300, W * 0.4), c1: 'rgba(0,229,255,0.04)', c2: 'rgba(0,229,255,0)' },
+    { x: W * 0.85, y: H * 0.65, r: Math.min(280, W * 0.35), c1: 'rgba(224,64,251,0.035)', c2: 'rgba(224,64,251,0)' },
+    { x: W * 0.5, y: H * 0.9, r: Math.min(250, W * 0.3), c1: 'rgba(255,109,0,0.025)', c2: 'rgba(255,109,0,0)' },
+  ];
+  for (const b of blobs) {
+    const rg = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r);
+    rg.addColorStop(0, b.c1); rg.addColorStop(1, b.c2);
+    ctx.fillStyle = rg;
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill();
+  }
+  for (const s of bgStars) {
+    ctx.globalAlpha = s.alpha * (0.6 + 0.4 * Math.sin(time * 1.5 + s.x));
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(s.x % W, s.y, s.r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawField() {
+  const fg = ctx.createRadialGradient(fieldX + cellSize * 4, fieldY + cellSize * 4, 0, fieldX + cellSize * 4, fieldY + cellSize * 4, cellSize * 6);
+  fg.addColorStop(0, 'rgba(0,229,255,0.03)');
+  fg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = fg;
+  ctx.fillRect(fieldX - cellSize, fieldY - cellSize, cellSize * 10, cellSize * 10);
+  ctx.strokeStyle = 'rgba(0,229,255,0.12)';
+  ctx.lineWidth = 1.5;
+  rr(ctx, fieldX - 3, fieldY - 3, cellSize * GRID + 6, cellSize * GRID + 6, 6);
+  ctx.stroke();
+  for (let r = 0; r < GRID; r++) {
+    for (let c = 0; c < GRID; c++) {
+      const x = fieldX + c * cellSize, y = fieldY + r * cellSize;
+      ctx.fillStyle = (r + c) % 2 === 0 ? 'rgba(255,255,255,0.015)' : 'rgba(255,255,255,0.025)';
+      ctx.fillRect(x, y, cellSize, cellSize);
+      ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+      ctx.lineWidth = 0.5;
+      ctx.strokeRect(x + 0.5, y + 0.5, cellSize - 1, cellSize - 1);
+    }
+  }
+}
+
+function drawBlock(x, y, sz, color, alpha, glow) {
+  const gap = Math.max(1.5, sz * 0.07);
+  const bx = x + gap, by = y + gap, bs = sz - gap * 2;
+  const rad = Math.max(2, bs * 0.16);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  if (glow) { ctx.shadowColor = color; ctx.shadowBlur = 18; }
+  ctx.fillStyle = color;
+  rr(ctx, bx, by, bs, bs, rad); ctx.fill();
+  ctx.shadowBlur = 0;
+  const hg = ctx.createLinearGradient(bx, by, bx, by + bs);
+  hg.addColorStop(0, 'rgba(255,255,255,0.32)');
+  hg.addColorStop(0.35, 'rgba(255,255,255,0.06)');
+  hg.addColorStop(1, 'rgba(0,0,0,0.18)');
+  ctx.fillStyle = hg;
+  rr(ctx, bx, by, bs, bs, rad); ctx.fill();
+  ctx.restore();
+}
+
+function drawBlocks() {
+  for (let r = 0; r < GRID; r++) {
+    for (let c = 0; c < GRID; c++) {
+      if (!grid[r][c]) continue;
+      const anim = placeAnims.get(r * GRID + c);
+      let scale = 1;
+      if (anim) {
+        const dt = time - anim;
+        if (dt < 0.25) {
+          const t = dt / 0.25;
+          scale = 1 + 0.3 * Math.sin(t * Math.PI) * (1 - t);
+        }
+      }
+      const s = cellSize * scale;
+      const off = (cellSize - s) / 2;
+      drawBlock(fieldX + c * cellSize + off, fieldY + r * cellSize + off, s, grid[r][c], 1, false);
+    }
+  }
+}
+
+function drawPreview() {
+  if (!dragging || !previewPos) return;
+  const { row, col, valid } = previewPos;
+  for (const [dr, dc] of dragging.shape.cells) {
+    const r = row + dr, c = col + dc;
+    if (r < 0 || r >= GRID || c < 0 || c >= GRID) continue;
+    drawBlock(fieldX + c * cellSize, fieldY + r * cellSize, cellSize,
+      valid ? dragging.shape.color : '#ff1744', valid ? 0.45 : 0.3, valid);
+  }
+  if (valid) {
+    const tempGrid = grid.map(r => [...r]);
+    for (const [dr, dc] of dragging.shape.cells) tempGrid[row + dr][col + dc] = dragging.shape.color;
+    ctx.save();
+    ctx.globalAlpha = 0.08 + 0.04 * Math.sin(time * 6);
+    ctx.fillStyle = '#ffffff';
+    for (let r = 0; r < GRID; r++) {
+      if (tempGrid[r].every(v => v)) ctx.fillRect(fieldX, fieldY + r * cellSize, cellSize * GRID, cellSize);
+    }
+    for (let c = 0; c < GRID; c++) {
+      let ok = true;
+      for (let r = 0; r < GRID; r++) if (!tempGrid[r][c]) { ok = false; break; }
+      if (ok) ctx.fillRect(fieldX + c * cellSize, fieldY, cellSize, cellSize * GRID);
+    }
+    ctx.restore();
+  }
+}
+
+function drawDragging() {
+  if (!dragging) return;
+  if (previewPos && previewPos.valid) return;
+  const ax = dragging.mx - dragging.offX, ay = dragging.my - dragging.offY;
+  for (const [dr, dc] of dragging.shape.cells) {
+    drawBlock(ax + dc * cellSize, ay + dr * cellSize, cellSize, dragging.shape.color, 0.75, true);
+  }
+}
+
+function drawQueue() {
+  for (let i = 0; i < 3; i++) {
+    const sl = queueSlots[i];
+    const shape = queue[i];
+    ctx.fillStyle = 'rgba(255,255,255,0.018)';
+    rr(ctx, sl.x, sl.y, sl.w, sl.h, 10); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+    ctx.lineWidth = 1;
+    rr(ctx, sl.x, sl.y, sl.w, sl.h, 10); ctx.stroke();
+    if (!shape) continue;
+    if (dragging && dragging.idx === i) continue;
+    const b = shapeBounds(i);
+    const dimmed = !shapePlaceable(shape);
+    const pulse = 1 + Math.sin(time * 2.5 + i * 2.1) * 0.02;
+    for (const [r, c] of shape.cells) {
+      const bx = b.sx + (c - b.c0) * sl.cellSize;
+      const by = b.sy + (r - b.r0) * sl.cellSize;
+      const s = sl.cellSize * pulse;
+      const off = (s - sl.cellSize) / 2;
+      drawBlock(bx - off, by - off, s, shape.color, dimmed ? 0.25 : 1, false);
+    }
+  }
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, p.life);
+    if (p.isFlash) {
+      ctx.fillStyle = p.color;
+      const s = p.size * p.life;
+      rr(ctx, p.x - s / 2, p.y - s / 2, s, s, 3); ctx.fill();
+    } else {
+      ctx.fillStyle = p.color;
+      ctx.shadowColor = p.color;
+      ctx.shadowBlur = 6;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(0.5, p.size * p.life), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+function drawPopups() {
+  for (const p of popups) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, Math.max(0, p.alpha));
+    ctx.fillStyle = p.color;
+    ctx.font = `bold ${p.size}px "Exo 2", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 12;
+    ctx.fillText(p.text, p.x, p.y);
+    ctx.restore();
+  }
+}
+
+function drawHUD() {
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.font = '600 11px "Exo 2", sans-serif';
+  ctx.fillText('СЧЁТ', W / 2, 20);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 30px "Orbitron", sans-serif';
+  ctx.shadowColor = '#00e5ff';
+  ctx.shadowBlur = 20;
+  ctx.fillText(String(score), W / 2, 48);
+  ctx.shadowBlur = 0;
+  ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(255,255,255,0.25)';
+  ctx.font = '400 11px "Exo 2", sans-serif';
+  ctx.fillText('ЛУЧШИЙ', W - 16, 20);
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  ctx.font = '700 16px "Orbitron", sans-serif';
+  ctx.fillText(String(bestScore), W - 16, 40);
+  if (combo > 1) {
+    ctx.textAlign = 'left';
+    const ca = 0.7 + 0.3 * Math.sin(time * 5);
+    ctx.globalAlpha = ca;
+    ctx.fillStyle = '#ffea00';
+    ctx.shadowColor = '#ffea00';
+    ctx.shadowBlur = 10;
+    ctx.font = 'bold 14px "Exo 2", sans-serif';
+    ctx.fillText('COMBO x' + combo, 56, 35);
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+}
+
+/* ===== Кнопка звука ===== */
+function drawSoundBtn() {
+  if (!soundBtnRect) return;
+  const b = soundBtnRect;
+  ctx.save();
+  // Фон
+  ctx.fillStyle = soundEnabled ? 'rgba(255,255,255,0.08)' : 'rgba(255,60,60,0.12)';
+  rr(ctx, b.x, b.y, b.w, b.h, b.h / 2);
+  ctx.fill();
+  ctx.strokeStyle = soundEnabled ? 'rgba(255,255,255,0.15)' : 'rgba(255,60,60,0.3)';
+  ctx.lineWidth = 1;
+  rr(ctx, b.x, b.y, b.w, b.h, b.h / 2);
+  ctx.stroke();
+
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  ctx.strokeStyle = soundEnabled ? 'rgba(255,255,255,0.7)' : 'rgba(255,80,80,0.7)';
+  ctx.lineWidth = 1.8;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (soundEnabled) {
+    // Иконка динамика
+    ctx.beginPath();
+    ctx.moveTo(cx - 6, cy - 5);
+    ctx.lineTo(cx - 2, cy - 5);
+    ctx.lineTo(cx + 3, cy - 9);
+    ctx.lineTo(cx + 3, cy + 9);
+    ctx.lineTo(cx - 2, cy + 5);
+    ctx.lineTo(cx - 6, cy + 5);
+    ctx.closePath();
+    ctx.stroke();
+    // Волны
+    ctx.beginPath();
+    ctx.arc(cx + 5, cy, 4, -Math.PI * 0.3, Math.PI * 0.3);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + 5, cy, 7, -Math.PI * 0.25, Math.PI * 0.25);
+    ctx.stroke();
+  } else {
+    // Иконка звука выкл — перечёркнутый динамик
+    ctx.beginPath();
+    ctx.moveTo(cx - 6, cy - 5);
+    ctx.lineTo(cx - 2, cy - 5);
+    ctx.lineTo(cx + 3, cy - 9);
+    ctx.lineTo(cx + 3, cy + 9);
+    ctx.lineTo(cx - 2, cy + 5);
+    ctx.lineTo(cx - 6, cy + 5);
+    ctx.closePath();
+    ctx.stroke();
+    // Крестик
+    ctx.beginPath();
+    ctx.moveTo(cx + 1, cy - 7);
+    ctx.lineTo(cx + 9, cy + 7);
+    ctx.moveTo(cx + 9, cy - 7);
+    ctx.lineTo(cx + 1, cy + 7);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawGameOver() {
+  ctx.fillStyle = 'rgba(4,6,12,0.82)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ff1744';
+  ctx.font = '900 34px "Orbitron", sans-serif';
+  ctx.shadowColor = '#ff1744';
+  ctx.shadowBlur = 25;
+  ctx.fillText('ИГРА ОКОНЧЕНА', W / 2, H / 2 - 40);
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '600 22px "Exo 2", sans-serif';
+  ctx.fillText('Счёт: ' + score, W / 2, H / 2 + 5);
+  if (score > 0 && score >= bestScore) {
+    const na = 0.6 + 0.4 * Math.sin(time * 4);
+    ctx.globalAlpha = na;
+    ctx.fillStyle = '#ffea00';
+    ctx.shadowColor = '#ffea00';
+    ctx.shadowBlur = 12;
+    ctx.font = 'bold 16px "Exo 2", sans-serif';
+    ctx.fillText('НОВЫЙ РЕКОРД!', W / 2, H / 2 + 32);
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+  }
+  const bw = 210, bh = 52, bx = W / 2 - bw / 2, by = H / 2 + 55;
+  const bs = 1 + Math.sin(time * 3) * 0.015;
+  ctx.save();
+  ctx.translate(W / 2, by + bh / 2);
+  ctx.scale(bs, bs);
+  ctx.translate(-W / 2, -(by + bh / 2));
+  ctx.shadowColor = '#00e5ff';
+  ctx.shadowBlur = 20;
+  ctx.fillStyle = '#00e5ff';
+  rr(ctx, bx, by, bw, bh, 26); ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#080c14';
+  ctx.font = '700 15px "Exo 2", sans-serif';
+  ctx.fillText('НОВАЯ ИГРА', W / 2, by + bh / 2 + 5);
+  ctx.restore();
+  ctx.restore();
+}
+
+/* ===== Утилита ===== */
+function rr(c, x, y, w, h, r) {
+  r = Math.min(Math.max(0, r), w / 2, h / 2);
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.lineTo(x + w - r, y);
+  c.arcTo(x + w, y, x + w, y + r, r);
+  c.lineTo(x + w, y + h - r);
+  c.arcTo(x + w, y + h, x + w - r, y + h, r);
+  c.lineTo(x + r, y + h);
+  c.arcTo(x, y + h, x, y + h - r, r);
+  c.lineTo(x, y + r);
+  c.arcTo(x, y, x + r, y, r);
+  c.closePath();
+}
+
+/* ===== Запуск ===== */
+document.fonts.ready.then(init);
+</script>
+</body>
+</html>
